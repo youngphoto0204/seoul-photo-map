@@ -796,3 +796,22 @@ img{-webkit-user-drag:none;user-select:none;-webkit-user-select:none;-webkit-tou
 /* 안내 창 맨 아래 운영자용 관리 링크 (토큰이 있어야 바꿀 수 있음) */
 .ab-admin{margin:6px 0 0;padding-top:10px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted);display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
 .ab-admin a{color:var(--ink);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+
+/* ---------- 사진 넘기기 (화살표·좌우 클릭·밀어 넘기기) ---------- */
+.gal-stage{position:relative}
+.gallery .main{touch-action:pan-y;overflow:hidden}
+.gallery .main[data-zone="prev"]{cursor:w-resize}
+.gallery .main[data-zone="next"]{cursor:e-resize}
+.gal-nav,.lb-side{position:absolute;top:50%;transform:translateY(-50%);z-index:2;display:none;place-items:center;border:0;border-radius:50%;background:rgba(0,0,0,.45);color:#fff;font-size:26px;line-height:1;cursor:pointer;padding:0 0 3px}
+.gal-nav{width:40px;height:40px}
+.gal-nav.prev{left:10px}.gal-nav.next{right:10px}
+.lb-stage{position:relative;overflow:hidden}
+.lb-side{width:48px;height:48px;font-size:30px}
+.lb-side.prev{left:14px}.lb-side.next{right:14px}
+.lb-stage img{cursor:default}
+@media (hover:hover) and (pointer:fine){
+  .gal-nav,.lb-side{display:grid;opacity:.7;transition:opacity .15s,background .15s}
+  .gal-stage:hover .gal-nav,.lb-stage:hover .lb-side{opacity:1}
+  .gal-nav:hover,.lb-side:hover{background:rgba(0,0,0,.7)}
+  .lb-stage{cursor:pointer}
+}

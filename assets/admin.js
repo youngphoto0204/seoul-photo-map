@@ -248,12 +248,57 @@ async function readExifDate(file) {
   return null;
 }
 const isHeic = f => /image\/hei[cf]/i.test(f.type || "") || /\.(heic|heif)$/i.test(f.name || "");
-async function decodeImage(blob) {
+/* JPG 안의 회전 정보(EXIF Orientation)와 저장된 가로·세로 픽셀 크기를 직접 읽음.
+   휴대폰·카메라 세로 사진은 가로로 저장하고 "90° 돌려서 보라"는 표시만 붙이는 경우가 많음 */
+async function readJpegInfo(blob) {
+  try {
+    const v = new DataView(await blob.slice(0, 524288).arrayBuffer());
+    if (v.byteLength < 4 || v.getUint16(0) !== 0xFFD8) return null;
+    let o = 2, orient = 1, w = 0, h = 0;
+    while (o + 4 <= v.byteLength) {
+      const m = v.getUint16(o); if ((m & 0xFF00) !== 0xFF00) break;
+      if (m === 0xFFD8 || (m >= 0xFFD0 && m <= 0xFFD7) || m === 0xFF01) { o += 2; continue; }
+      const len = v.getUint16(o + 2);
+      if (m === 0xFFE1 && o + 10 <= v.byteLength && v.getUint32(o + 4) === 0x45786966) {
+        const t = o + 10, le = v.getUint16(t) === 0x4949, g16 = q => v.getUint16(q, le), g32 = q => v.getUint32(q, le);
+        const i0 = t + g32(t + 4), n = g16(i0);
+        for (let i = 0; i < n; i++) { const e = i0 + 2 + i * 12; if (g16(e) === 0x0112) { orient = g16(e + 8); break; } }
+      } else if (m >= 0xFFC0 && m <= 0xFFCF && m !== 0xFFC4 && m !== 0xFFC8 && m !== 0xFFCC) {
+        h = v.getUint16(o + 5); w = v.getUint16(o + 7); break;
+      } else if (m === 0xFFDA) break;
+      o += 2 + len;
+    }
+    return w && h ? { orient: orient >= 1 && orient <= 8 ? orient : 1, w, h } : null;
+  } catch (e) { return null; }
+}
+/* 회전 정보대로 픽셀을 실제로 돌려 그림 */
+function applyOrientation(src, o, w, h) {
+  const swap = o >= 5, c = document.createElement("canvas");
+  c.width = swap ? h : w; c.height = swap ? w : h;
+  const x = c.getContext("2d");
+  const T = { 2: [-1, 0, 0, 1, w, 0], 3: [-1, 0, 0, -1, w, h], 4: [1, 0, 0, -1, 0, h], 5: [0, 1, 1, 0, 0, 0], 6: [0, 1, -1, 0, h, 0], 7: [0, -1, -1, 0, h, w], 8: [0, -1, 1, 0, 0, w] }[o];
+  if (T) x.setTransform(...T);
+  x.drawImage(src, 0, 0, w, h);
+  return c;
+}
+async function decodeRaw(blob) {
   try { return await createImageBitmap(blob, { imageOrientation: "from-image" }); } catch (e) { }
   const u = URL.createObjectURL(blob);
   try { const im = new Image(); im.decoding = "async"; im.src = u; await im.decode(); return im; } // <img>는 EXIF 방향을 반영함
   catch (e) { throw new UserError("이 브라우저가 열 수 없는 사진 형식이에요. JPG나 PNG로 바꿔서 올려 주세요."); }
   finally { setTimeout(() => URL.revokeObjectURL(u), 1000); }
+}
+async function decodeImage(blob) {
+  const info = await readJpegInfo(blob);
+  const img = await decodeRaw(blob);
+  if (!info || info.orient === 1) return img;
+  const iw = img.width || img.naturalWidth, ih = img.height || img.naturalHeight;
+  const ew = info.orient >= 5 ? info.h : info.w, eh = info.orient >= 5 ? info.w : info.h;
+  if (iw === ew && ih === eh && !(info.orient < 5 && info.orient > 1)) return img; // 브라우저가 이미 돌려 줌
+  if (info.orient >= 5 && iw === info.w && ih === info.h && info.w !== info.h) { // 브라우저가 돌리지 않음 → 직접 돌림
+    const c = applyOrientation(img, info.orient, info.w, info.h); img.close?.(); return c;
+  }
+  return img;
 }
 function drawScaled(src, maxEdge) {
   const w0 = src.width || src.naturalWidth, h0 = src.height || src.naturalHeight;

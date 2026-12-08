@@ -132,7 +132,10 @@ function mergePlaces(){
   S.places = S.store?.flat ? (S.stored.places||[]) : S.stored.places.map(flatten);
   S.photos = S.stored.photos.slice().sort((a,b)=>(a.order??0)-(b.order??0));
 }
-function photosOf(pid){ return S.photos.filter(p=>p.placeId===pid); }
+/* 불러오지 못한 사진(삭제된 파일 등)은 목록·넘기기·개수에서 아예 빼서 흔적을 남기지 않음 */
+const BAD_REFS=new Set();
+const photoOk=p=>!BAD_REFS.has(p.fullRef)&&!BAD_REFS.has(p.thumbRef);
+function photosOf(pid){ return S.photos.filter(p=>p.placeId===pid&&photoOk(p)); }
 function coverOf(pid){ const ps=photosOf(pid); return ps.find(p=>p.cover)||ps[0]||null; }
 function getPlace(id){ return S.places.find(p=>p.id===id); }
 function normName(s){ return String(s||"").toLowerCase().replace(/[\s·.,()\[\]\-_'"!?]/g,""); }
@@ -781,9 +784,9 @@ function renderDetail(){
   if (!p){ return; }
   const w=S.store&&S.store.canWrite;
   const ph=photosOf(p.id); if (S.photoIdx>=ph.length) S.photoIdx=0;
-  const cur=ph[S.photoIdx], L=mapLinks(p);
+  const cur=ph[S.photoIdx], L=mapLinks(p); S.curPhoto=cur||null;
   const gallery = ph.length ? `<div class="gallery">
-      <button type="button" class="main" data-act="zoom" aria-label="사진 크게 보기"><img data-ref="${esc(cur.fullRef)}" alt="${esc(cur.caption||p.name+" 사진")}" decoding="async"></button>
+      <div class="gal-stage"><button type="button" class="main" data-act="zoom" aria-label="사진 크게 보기"><img data-ref="${esc(cur.fullRef)}" alt="${esc(cur.caption||p.name+" 사진")}" decoding="async"></button>${ph.length>1?`<button type="button" class="gal-nav prev" data-act="gal-prev" aria-label="이전 사진">‹</button><button type="button" class="gal-nav next" data-act="gal-next" aria-label="다음 사진">›</button>`:""}</div>
       <div class="cap">${esc(cur.caption||"캡션 없음")}${[cur.takenAt,cur.season,cur.time].filter(Boolean).length?" · "+esc([cur.takenAt,cur.season,cur.time].filter(Boolean).join(" · ")):""} <span class="num">(${S.photoIdx+1}/${ph.length})</span> ${photoStateBadge(cur)}</div>
       ${ph.length>1?`<div class="strip">${ph.map((x,i)=>`<button type="button" data-pi="${i}" aria-current="${i===S.photoIdx}" aria-label="${i+1}번째 사진"><img data-ref="${esc(x.thumbRef||x.fullRef)}" alt="" loading="lazy"></button>`).join("")}</div>`:""}
     </div>` : (w?`<div class="ph-mini"><span>아직 이 장소에 내 사진이 없어요.</span><button type="button" class="btn small" data-act="edit-this">사진 추가</button></div>`:"");
@@ -939,18 +942,26 @@ function sunPosText(p,date,min){
 const LAZY = "IntersectionObserver" in window ? new IntersectionObserver(es=>{ for (const e of es) if (e.isIntersecting){ LAZY.unobserve(e.target); loadImg(e.target); } },{rootMargin:"300px 0px"}) : null;
 async function loadImg(img){
   const ref=img.dataset.ref;
-  try { const u=await S.store?.url(ref); if(u) img.src=u; else img.replaceWith(missingImg()); } catch(e){ img.replaceWith(missingImg()); }
+  try { const u=await S.store?.url(ref); if(u) img.src=u; else dropImg(img); } catch(e){ dropImg(img); }
 }
 /* 사진은 화면에 보일 때만 불러옴. 끌어서 저장하지 못하게 draggable=false */
 function hydrate(root){
   root.querySelectorAll("img[data-ref]").forEach(img=>{
     const ref=img.dataset.ref; if(!ref||img.dataset.done) return; img.dataset.done="1";
     img.draggable=false; if(!img.hasAttribute("loading")) img.loading="lazy";
-    img.addEventListener("error",()=>img.replaceWith(missingImg()),{once:true});
+    img.addEventListener("error",()=>dropImg(img),{once:true});
     if (LAZY && !img.closest(".lightbox,.mapcard,.sp-marker")) LAZY.observe(img); else loadImg(img);
   });
 }
-function missingImg(){ const s=document.createElement("span"); s.className="fine"; s.style.cssText="color:var(--viewer-muted);padding:10px;display:block;text-align:center"; s.textContent="사진을 불러오지 못했어요"; return s; }
+/* 사진을 못 불러오면 안내 문구를 남기지 않고 그 사진을 빼고 다시 그림 */
+let dropT=null;
+function dropImg(img){
+  const ref=img.dataset.ref; img.style.visibility="hidden";
+  if (!ref || BAD_REFS.has(ref)) return;
+  BAD_REFS.add(ref);
+  clearTimeout(dropT);
+  dropT=setTimeout(()=>{ const keep=S.sel?photosOf(S.sel).findIndex(x=>x===S.curPhoto):-1; if(keep>=0) S.photoIdx=keep; renderAll(); lbRedraw?.(); },60);
+}
 function refreshResults(){ const list=visible(); renderChips(); renderSummary(list.length); renderList(list); syncMarkers(); renderLayerChips(); }
 function renderAll(){ refreshResults(); renderDetail(); syncSunOnMap(); renderSheet(); }
 
@@ -1021,7 +1032,13 @@ document.addEventListener("click",async e=>{
   const t=e.target.closest("[data-act]"); if(!t) return;
   const a=t.dataset.act, p=getPlace(S.sel);
   if (a==="reset") resetFilters();
-  else if (a==="zoom") openLightbox(S.sel, S.photoIdx);
+  else if (a==="zoom"){
+    if (Date.now()-swipeAt<450) return; // 밀어서 넘긴 직후의 터치는 무시
+    const z=FINE.matches?galZone(t,e.clientX):"zoom";
+    if (z==="zoom") openLightbox(S.sel, S.photoIdx); else galGo(z==="next"?1:-1);
+  }
+  else if (a==="gal-prev") galGo(-1);
+  else if (a==="gal-next") galGo(1);
   else if (a==="copy") copyText(t.dataset.text);
   else if (a==="route" && p) openRoute(p);
   else if (a==="map-retry") initMap();
@@ -1045,10 +1062,60 @@ function toast(msg, err, action){
   el.hidden=false; clearTimeout(toastT); toastT=setTimeout(()=>el.hidden=true, action?9000:err?6000:2800);
 }
 
+/* 사진 넘기기 ─ 모바일: 손가락으로 끌면 사진이 따라오고 충분히 밀면 넘어감
+   PC: 화살표 버튼, 또는 사진의 왼쪽·오른쪽을 눌러 넘김 (가운데는 크게 보기) */
+const FINE=matchMedia("(hover:hover) and (pointer:fine)");
+let swipe=null, swipeAt=0;
+function galZone(el,x){
+  if (!S.sel || photosOf(S.sel).length<2) return "zoom";
+  const r=el.getBoundingClientRect(), f=(x-r.left)/r.width;
+  return f<0.35?"prev":f>0.65?"next":"zoom";
+}
+function slideIn(img,d){
+  if (!img) return;
+  img.style.transition="none"; img.style.transform=`translateX(${d>0?48:-48}px)`; img.style.opacity="0.35";
+  void img.offsetWidth;
+  img.style.transition="transform .22s ease, opacity .22s ease"; img.style.transform=""; img.style.opacity="";
+}
+function galGo(d){
+  const n=S.sel?photosOf(S.sel).length:0; if(n<2) return;
+  S.photoIdx=(S.photoIdx+d+n)%n; renderDetail();
+  const g=document.querySelector("#detailBody .gallery");
+  slideIn(g?.querySelector(".main img"),d);
+  const s=g?.querySelector(".strip"), b=s?.querySelector('[aria-current="true"]');
+  if (s&&b){ const l=b.offsetLeft-s.offsetLeft, r=l+b.offsetWidth; if(l<s.scrollLeft) s.scrollLeft=l-14; else if(r>s.scrollLeft+s.clientWidth) s.scrollLeft=r-s.clientWidth+14; }
+}
+document.addEventListener("mousemove",e=>{
+  if (!FINE.matches) return; const m=e.target.closest?.(".gallery .main"); if(!m) return;
+  const z=galZone(m,e.clientX); if (m.dataset.zone!==z) m.dataset.zone=z;
+});
+document.addEventListener("touchstart",e=>{
+  swipe=null; if (e.touches.length!==1) return;
+  const host=e.target.closest?.(".gallery .main, .lb-stage"); if(!host || e.target.closest(".lb-side")) return;
+  const lb=host.classList.contains("lb-stage");
+  const n=lb?(lbState?photosOf(lbState.pid).length:0):(S.sel?photosOf(S.sel).length:0); if(n<2) return;
+  swipe={host,lb,img:host.querySelector("img"),x:e.touches[0].clientX,y:e.touches[0].clientY,dx:0,dir:null,w:host.clientWidth||300};
+},{passive:true});
+document.addEventListener("touchmove",e=>{
+  if (!swipe) return; const t=e.touches[0], dx=t.clientX-swipe.x, dy=t.clientY-swipe.y;
+  if (!swipe.dir){ if(Math.abs(dx)<8&&Math.abs(dy)<8) return; swipe.dir=Math.abs(dx)>Math.abs(dy)?"h":"v"; }
+  if (swipe.dir!=="h") return;
+  swipe.dx=dx;
+  if (swipe.img){ swipe.img.style.transition="none"; swipe.img.style.transform=`translateX(${dx}px)`; swipe.img.style.opacity=String(1-Math.min(.6,Math.abs(dx)/swipe.w)); }
+},{passive:true});
+function endSwipe(cancel){
+  const s=swipe; swipe=null; if(!s||s.dir!=="h") return;
+  swipeAt=Date.now();
+  if (!cancel && Math.abs(s.dx)>Math.min(70,s.w*0.18)){ const d=s.dx<0?1:-1; if(s.lb) lbMove?.(d); else galGo(d); return; }
+  if (s.img){ s.img.style.transition="transform .2s ease, opacity .2s ease"; s.img.style.transform=""; s.img.style.opacity=""; }
+}
+document.addEventListener("touchend",()=>endSwipe(false));
+document.addEventListener("touchcancel",()=>endSwipe(true));
+
 /* =====================================================================
    10. 사진 크게 보기 (이전·다음·삭제)
    ===================================================================== */
-let lbState=null, lastFocus=null;
+let lbState=null, lastFocus=null, lbMove=null, lbRedraw=null;
 function openLightbox(pid, idx){
   if(!photosOf(pid).length) return;
   lastFocus=document.activeElement; lbState={pid,idx,confirm:false};
@@ -1059,21 +1126,25 @@ function openLightbox(pid, idx){
         ${ph.length>1?`<button class="lb-btn" type="button" data-lb="prev" aria-label="이전 사진">‹</button><button class="lb-btn" type="button" data-lb="next" aria-label="다음 사진">›</button>`:""}
         ${w?(lbState.confirm?`<button class="lb-btn del" type="button" data-lb="del-yes">정말 삭제</button><button class="lb-btn" type="button" data-lb="del-no">취소</button>`:`<button class="lb-btn del" type="button" data-lb="del">삭제</button>`):""}
         <button class="lb-btn" type="button" data-lb="close">닫기</button></div>
-      <div class="lb-stage"><img data-ref="${esc(x.fullRef)}" alt="${esc(x.caption||"사진")}"></div>
+      <div class="lb-stage"><img data-ref="${esc(x.fullRef)}" alt="${esc(x.caption||"사진")}">${ph.length>1?`<button class="lb-side prev" type="button" data-lb="prev" aria-label="이전 사진">‹</button><button class="lb-side next" type="button" data-lb="next" aria-label="다음 사진">›</button>`:""}</div>
       <div class="lb-cap"><strong>${esc(x.caption||"캡션 없음")}</strong><span>${esc([getPlace(pid)?.name,x.takenAt,x.season,x.time,x.shot].filter(Boolean).join(" · "))}</span>${x.note?`<span>메모: ${esc(x.note)}</span>`:""}</div></div>`;
     hydrate(root); root.querySelector('[data-lb="close"]').focus();
   };
-  const move=d=>{ const n=photosOf(pid).length; lbState.idx=(lbState.idx+d+n)%n; lbState.confirm=false; draw(); };
+  const move=d=>{ const n=photosOf(pid).length; if(!n) return; lbState.idx=(lbState.idx+d+n)%n; lbState.confirm=false; draw(); slideIn(root.querySelector(".lb-stage img"),d); };
+  lbMove=move; lbRedraw=()=>{ if(lbState) draw(); };
   const onKey=e=>{ if(!lbState) return; if(e.key==="Escape") close(); else if(e.key==="ArrowRight") move(1); else if(e.key==="ArrowLeft") move(-1); };
-  const onClick=async e=>{ const b=e.target.closest("[data-lb]"); if(!b) return; const k=b.dataset.lb;
+  const onClick=async e=>{ const b=e.target.closest("[data-lb]");
+    if (!b){ // PC: 사진 왼쪽을 누르면 이전, 오른쪽을 누르면 다음
+      const st=e.target.closest(".lb-stage"); if(!st||!FINE.matches||photosOf(pid).length<2) return;
+      const r=st.getBoundingClientRect(); move(e.clientX<r.left+r.width/2?-1:1); return; }
+    const k=b.dataset.lb;
     if (k==="close") close(); else if (k==="prev") move(-1); else if (k==="next") move(1);
     else if (k==="del"){ lbState.confirm=true; draw(); } else if (k==="del-no"){ lbState.confirm=false; draw(); }
     else if (k==="del-yes"){ const ph=photosOf(pid)[lbState.idx], st=S.stored.photos.find(x=>x.id===ph.id);
       try { await S.store.deletePhoto(st); S.stored.photos=S.stored.photos.filter(x=>x!==st); mergePlaces(); toast("사진을 삭제했어요"); } catch(err){ toast(`삭제하지 못했어요 (${err.code||err.message})`,true); }
       lbState.confirm=false; renderAll(); draw(); } };
-  let sx=null; const ts=e=>{sx=e.touches[0].clientX}, te=e=>{ if(sx===null) return; const dx=e.changedTouches[0].clientX-sx; if(Math.abs(dx)>50) move(dx<0?1:-1); sx=null; };
-  function close(){ lbState=null; root.innerHTML=""; document.removeEventListener("keydown",onKey); root.removeEventListener("click",onClick); root.removeEventListener("touchstart",ts); root.removeEventListener("touchend",te); lastFocus?.focus?.(); }
-  document.addEventListener("keydown",onKey); root.addEventListener("click",onClick); root.addEventListener("touchstart",ts,{passive:true}); root.addEventListener("touchend",te);
+  function close(){ lbState=null; lbMove=null; lbRedraw=null; root.innerHTML=""; document.removeEventListener("keydown",onKey); root.removeEventListener("click",onClick); lastFocus?.focus?.(); }
+  document.addEventListener("keydown",onKey); root.addEventListener("click",onClick);
   draw();
 }
 

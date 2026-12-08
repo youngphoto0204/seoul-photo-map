@@ -470,7 +470,7 @@ main.layout{flex:1;min-height:0;display:grid;grid-template-columns:minmax(340px,
 .dtop .grow{flex:1}
 .gallery{background:var(--photo-bg)}
 .gallery .main{display:block;width:100%;border:0;padding:0;background:transparent;cursor:zoom-in}
-.gallery .main img{display:block;width:100%;max-height:46vh;object-fit:contain;margin:0 auto}
+.gallery .main img{display:block;width:100%;max-height:60vh;object-fit:contain;margin:0 auto}
 .gallery .cap{color:var(--ink-muted);font-size:12.5px;padding:6px 14px 8px}
 .strip{display:flex;gap:6px;overflow-x:auto;padding:0 14px 12px}
 .strip button{flex:0 0 auto;width:58px;height:58px;padding:0;border:2px solid transparent;border-radius:var(--radius-photo);overflow:hidden;background:var(--surface-sunken)}

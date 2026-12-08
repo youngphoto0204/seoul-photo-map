@@ -1085,6 +1085,13 @@ function galGo(d){
   const s=g?.querySelector(".strip"), b=s?.querySelector('[aria-current="true"]');
   if (s&&b){ const l=b.offsetLeft-s.offsetLeft, r=l+b.offsetWidth; if(l<s.scrollLeft) s.scrollLeft=l-14; else if(r>s.scrollLeft+s.clientWidth) s.scrollLeft=r-s.clientWidth+14; }
 }
+/* 키보드 ← → 로도 넘김 (글 입력 칸·지도 조작 중에는 건드리지 않음) */
+document.addEventListener("keydown",e=>{
+  if (lbState || !S.sel || (e.key!=="ArrowLeft"&&e.key!=="ArrowRight") || e.altKey||e.ctrlKey||e.metaKey||e.shiftKey) return;
+  const t=e.target; if (t && (t.closest?.("input,textarea,select,[contenteditable=''],[contenteditable='true'],.maplibregl-map"))) return;
+  if (document.querySelector("#detailView")?.hidden || photosOf(S.sel).length<2) return;
+  e.preventDefault(); galGo(e.key==="ArrowRight"?1:-1);
+});
 document.addEventListener("mousemove",e=>{
   if (!FINE.matches) return; const m=e.target.closest?.(".gallery .main"); if(!m) return;
   const z=galZone(m,e.clientX); if (m.dataset.zone!==z) m.dataset.zone=z;

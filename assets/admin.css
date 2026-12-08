@@ -64,7 +64,7 @@ body.adm{height:auto;min-height:100%;overflow:auto;background:var(--bg)}
 .qcard,.pcard{background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
 .qcard.err{border-color:var(--danger)}
 .qcard .pv,.pcard .pv{position:relative;background:var(--sunk);aspect-ratio:3/2;display:grid;place-items:center;overflow:hidden}
-.qcard .pv img,.pcard .pv img{width:100%;height:100%;object-fit:contain;display:block}
+.qcard .pv img,.pcard .pv img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
 .qcard .pv .wait{font-size:13px;color:var(--muted)}
 .qcard .body,.pcard .body{padding:10px;display:grid;gap:8px}
 .qcard .sizes{font-size:12.5px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 10px}
